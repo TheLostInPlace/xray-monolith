@@ -26,10 +26,37 @@ concurrency:
 
 env:
   SOLUTION_FILE_PATH: src/engine-vs2026.sln
+  PACK_GAMEDATA_NAME: 00_modded_exes_gamedata.db0
 
 jobs:
+  prepare:
+    name: prepare
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.label.outputs.sha }}
+      name: ${{ steps.label.outputs.name }}
+
+    steps:
+    - name: Checkout repo
+      uses: actions/checkout@v4
+      with:
+        ref: ${{ inputs.ref || github.sha }}
+        persist-credentials: false
+
+    - name: Label
+      id: label
+      env:
+        REF_NAME: ${{ inputs.ref || github.ref_name }}
+      run: |
+        sha=$(git rev-parse HEAD)
+        branch=$(printf '%s' "$REF_NAME" | sed 's/[^A-Za-z0-9._-]/-/g')
+        echo "sha=$sha" >> "$GITHUB_OUTPUT"
+        echo "name=$branch-${sha:0:9}" >> "$GITHUB_OUTPUT"
+        echo "Building $REF_NAME at $sha" >> "$GITHUB_STEP_SUMMARY"
+
   build:
     name: build (${{ matrix.buildconf }})
+    needs: prepare
     runs-on: windows-2025-vs2026
 
     strategy:
@@ -48,22 +75,11 @@ jobs:
     - name: Checkout repo
       uses: actions/checkout@v4
       with:
-        ref: ${{ inputs.ref || github.sha }}
+        ref: ${{ needs.prepare.outputs.sha }}
         persist-credentials: false
 
     - name: Init submodules
       uses: snickerbockers/submodules-init@v4
-
-    - name: Label
-      id: label
-      shell: pwsh
-      env:
-        REF_NAME: ${{ inputs.ref || github.ref_name }}
-      run: |
-        $sha = git rev-parse --short=9 HEAD
-        $branch = $env:REF_NAME -replace '[^A-Za-z0-9._-]', '-'
-        "name=$branch-$sha" >> $env:GITHUB_OUTPUT
-        "Building $env:REF_NAME at $(git rev-parse HEAD)" >> $env:GITHUB_STEP_SUMMARY
 
     - name: setup-msbuild
       uses: microsoft/setup-msbuild@v3
@@ -74,16 +90,66 @@ jobs:
     - name: Build ${{ matrix.buildconf }}
       run: msbuild /p:Configuration=${{ matrix.buildconf }} ${{ env.SOLUTION_FILE_PATH }}
 
-    - name: Zip PDB
-      shell: pwsh
-      run: Compress-Archive -DestinationPath "./_build/_game/bin_dbg/${{ steps.label.outputs.name }}_${{ matrix.buildconf }}_pdb.zip" -Path "./_build/_game/bin_dbg/*.pdb"
+    - name: Upload
+      uses: actions/upload-artifact@v4.6.0
+      with:
+        name: exe_${{ matrix.buildconf }}
+        path: |
+          ./_build/_game/bin_dbg/*.exe
+          ./_build/_game/bin_dbg/*.pdb
+        if-no-files-found: error
+        retention-days: 1
+
+  pack_gamedata:
+    name: pack_gamedata
+    needs: prepare
+    runs-on: windows-2025-vs2026
+
+    steps:
+    - name: Checkout repo
+      uses: actions/checkout@v4
+      with:
+        ref: ${{ needs.prepare.outputs.sha }}
+        persist-credentials: false
+
+    - name: Pack gamedata
+      run: |
+        new-item -path "./compressor/gamedata" -itemtype directory -force
+        copy-item -path "./gamedata/*" -destination "./compressor/gamedata" -recurse -force
+        cd ./compressor
+        start-process -filepath "./! compress_gamedata.cmd" -Wait
+        rename-item -path gamedata.db0 -newname ${{ env.PACK_GAMEDATA_NAME }}
 
     - name: Upload
       uses: actions/upload-artifact@v4.6.0
       with:
-        name: ${{ steps.label.outputs.name }}_${{ matrix.buildconf }}
-        path: |
-          ./_build/_game/bin_dbg/*.exe
-          ./_build/_game/bin_dbg/*.zip
+        name: gamedata
+        path: ./compressor/${{ env.PACK_GAMEDATA_NAME }}
+        if-no-files-found: error
+        retention-days: 1
+
+  bundle:
+    name: bundle
+    needs: [ prepare, build, pack_gamedata ]
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Download artifacts
+      uses: actions/download-artifact@v4.1.8
+      with:
+        path: dl
+
+    # same bin and db/mods layout as the release zip
+    - name: Lay out
+      run: |
+        mkdir -p release/bin release/db/mods
+        cp dl/exe_*/* release/bin/
+        cp dl/gamedata/*.db0 release/db/mods/
+
+    - name: Upload
+      uses: actions/upload-artifact@v4.6.0
+      with:
+        name: ${{ needs.prepare.outputs.name }}
+        path: release/
         if-no-files-found: error
         retention-days: 14
