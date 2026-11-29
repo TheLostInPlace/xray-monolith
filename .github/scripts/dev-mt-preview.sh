@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Merges dev and the open dev-mt pull requests over upstream dev-mt for a preview build
-#   plan   picks the pull requests and says whether anything changed since the last preview
+# Merges upstream dev into upstream dev-mt for a preview build
+#   plan   says whether either branch moved since the last preview
 #   merge  runs inside an upstream clone and pushes the result to the fork
 set -euo pipefail
 
@@ -16,53 +16,14 @@ summary() {
 }
 
 plan() {
-	local add=" ${ADD:-} " skip=" ${SKIP:-} " verb n sha draft title
-	if [[ -f "${LIST_FILE:-}" ]]; then
-		while read -r verb n _; do
-			case "$verb" in
-				add) add+="$n " ;;
-				skip) skip+="$n " ;;
-			esac
-		done < <(sed 's/#.*//; s/\r$//' "$LIST_FILE")
-	fi
-
-	gh pr list --repo "$UPSTREAM" --base dev-mt --state open --limit 200 \
-		--json number,headRefOid,isDraft,title \
-		--jq '.[] | [.number, .headRefOid, .isDraft, .title] | @tsv' > "$OUT/open.tsv"
-
-	: > "$OUT/candidates.tsv"
-	: > "$OUT/listed-out.tsv"
-	while IFS=$'\t' read -r n sha draft title; do
-		if [[ "$skip" == *" $n "* ]]; then
-			printf '%s\t%s\t%s\n' "$n" "$sha" "$title" >> "$OUT/listed-out.tsv"
-		elif [[ "$draft" != true || "${DRAFTS:-false}" == true || "$add" == *" $n "* ]]; then
-			printf '%s\t%s\t%s\n' "$n" "$sha" "$title" >> "$OUT/candidates.tsv"
-		fi
-	done < "$OUT/open.tsv"
-
-	# added pull requests may target any branch, dev ones get tried on MT this way
-	for n in $add; do
-		[[ "$skip" == *" $n "* ]] && continue
-		grep -q "^$n"$'\t' "$OUT/candidates.tsv" && continue
-		gh pr view "$n" --repo "$UPSTREAM" --json number,headRefOid,state,title \
-			--jq 'select(.state == "OPEN") | [.number, .headRefOid, .title] | @tsv' >> "$OUT/candidates.tsv"
-	done
-	sort -n -o "$OUT/candidates.tsv" "$OUT/candidates.tsv"
-
-	local base dev hash
+	local base dev hash last body=""
 	base=$(gh api "repos/$UPSTREAM/git/ref/heads/dev-mt" --jq .object.sha)
 	dev=$(gh api "repos/$UPSTREAM/git/ref/heads/dev" --jq .object.sha)
-	{
-		echo "dev-mt $base"
-		echo "dev $dev"
-		cut -f1,2 "$OUT/candidates.tsv"
-	} > "$OUT/manifest"
-	hash=$(sha256sum "$OUT/manifest" | cut -c1-16)
+	hash=$(printf 'dev-mt %s\ndev %s\n' "$base" "$dev" | sha256sum | cut -c1-16)
 	out base "$base"
 	out dev "$dev"
 	out manifest "$hash"
 
-	local last body=""
 	last=$(gh release list --repo "$REPO" --limit 100 --json tagName,createdAt \
 		--jq '[.[] | select(.tagName | startswith("dev-mt-preview-"))] | sort_by(.createdAt) | last | .tagName // empty')
 	[[ -n "$last" ]] && body=$(gh release view "$last" --repo "$REPO" --json body --jq .body)
@@ -71,17 +32,13 @@ plan() {
 		out build false
 		return
 	fi
-	summary "Building dev-mt ${base:0:9}, dev ${dev:0:9} and $(wc -l < "$OUT/candidates.tsv") pull requests"
+	summary "Building dev-mt ${base:0:9} with dev ${dev:0:9}"
 	out build true
 }
 
 cell() {
 	local s=${1//|/\\|}
 	printf '%s' "$s"
-}
-
-conflicts() {
-	git diff --name-only --diff-filter=U | head -3 | paste -sd, - | sed 's/,/, /g'
 }
 
 merge() {
@@ -92,30 +49,28 @@ merge() {
 	git checkout -q --detach "$BASE"
 	git fetch -q origin dev
 
-	local dev_state rows="" n sha title head files
-	if git merge -q --no-ff --no-edit -m "preview: merge dev" "$DEV" > /dev/null; then
-		dev_state="merged"
-	else
-		files=$(conflicts)
-		git merge --abort
-		dev_state="conflict in $files, left out"
-	fi
-
-	while IFS=$'\t' read -r n sha title; do
-		git fetch -q origin "refs/pull/$n/head"
-		head=$(git rev-parse FETCH_HEAD)
-		if git merge -q --no-ff --no-edit -m "preview: merge #$n $title" FETCH_HEAD > /dev/null; then
-			rows+="| #$n $(cell "$title") | ${head:0:9} | merged |"$'\n'
+	# dev commits not yet in dev-mt, one row per first parent commit
+	local rows="" sha subject title n
+	while IFS=$'\t' read -r sha subject; do
+		if [[ "$subject" =~ ^Merge\ pull\ request\ \#([0-9]+) ]]; then
+			n=${BASH_REMATCH[1]}
+			title=$(git log -1 --format=%b "$sha" | head -1)
+			rows+="| #$n $(cell "${title:-$subject}") | ${sha:0:9} |"$'\n'
 		else
-			files=$(conflicts)
-			git merge --abort
-			rows+="| #$n $(cell "$title") | ${head:0:9} | conflict in $(cell "$files"), left out |"$'\n'
+			rows+="| $(cell "$subject") | ${sha:0:9} |"$'\n'
 		fi
-	done < "$OUT/candidates.tsv"
+	done < <(git log --first-parent --format='%H%x09%s' "$BASE..$DEV")
 
-	while IFS=$'\t' read -r n sha title; do
-		rows+="| #$n $(cell "$title") | ${sha:0:9} | left out by list |"$'\n'
-	done < "$OUT/listed-out.tsv"
+	local state files
+	if [[ -z "$rows" ]]; then
+		state="already in dev-mt"
+	elif git merge -q --no-ff --no-edit -m "preview: merge dev" "$DEV" > /dev/null; then
+		state="merged"
+	else
+		files=$(git diff --name-only --diff-filter=U | head -3 | paste -sd, - | sed 's/,/, /g')
+		git merge --abort
+		state="conflict in $files, left out"
+	fi
 
 	local result tag
 	result=$(git rev-parse HEAD)
@@ -124,13 +79,20 @@ merge() {
 	out tag "$tag"
 
 	{
-		echo "Unreviewed preview of upstream \`dev-mt\` with \`dev\` and the open \`dev-mt\` pull requests merged in. Not an upstream release."
+		echo "Preview of upstream \`dev-mt\` with upstream \`dev\` merged in. Only merged pull requests, nothing open. Not an upstream release."
 		echo
-		echo "| Part | Commit | State |"
+		echo "| Branch | Commit | State |"
 		echo "|---|---|---|"
 		echo "| dev-mt | ${BASE:0:9} | base |"
-		echo "| dev | ${DEV:0:9} | $dev_state |"
-		printf '%s' "$rows"
+		echo "| dev | ${DEV:0:9} | $state |"
+		if [[ -n "$rows" ]]; then
+			echo
+			echo "From \`dev\`, not yet in \`dev-mt\`"
+			echo
+			echo "| Change | Commit |"
+			echo "|---|---|"
+			printf '%s' "$rows"
+		fi
 		echo
 		echo "Source: https://github.com/$REPO/tree/$tag"
 		echo

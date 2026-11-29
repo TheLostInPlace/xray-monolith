@@ -5,18 +5,6 @@ on:
     - cron: "17 */6 * * *"
   workflow_dispatch:
     inputs:
-      drafts:
-        description: Include draft pull requests
-        type: boolean
-        default: false
-      add:
-        description: Extra pull request numbers, space separated, any target branch
-        type: string
-        default: ""
-      skip:
-        description: Pull request numbers to leave out, space separated
-        type: string
-        default: ""
       force:
         description: Build even when nothing changed since the last preview
         type: boolean
@@ -35,7 +23,7 @@ env:
   KEEP: 5
 
 jobs:
-  # only git and the GitHub API run here, never code from the pull requests
+  # only git and the GitHub API run here, the merged code first runs in build
   compose:
     runs-on: ubuntu-latest
     permissions:
@@ -59,10 +47,6 @@ jobs:
         GH_TOKEN: ${{ github.token }}
         REPO: ${{ github.repository }}
         OUT: ${{ github.workspace }}/out
-        LIST_FILE: cfg/.github/dev-mt-preview.txt
-        DRAFTS: ${{ inputs.drafts }}
-        ADD: ${{ inputs.add }}
-        SKIP: ${{ inputs.skip }}
         FORCE: ${{ inputs.force }}
       run: bash cfg/.github/scripts/dev-mt-preview.sh plan
 
