@@ -1,0 +1,4 @@
+# Pull requests for the dev-mt preview, one per line
+# "add 812" pulls in an open upstream pull request from any branch, drafts included
+# "skip 905" leaves an open dev-mt pull request out
+# Drafts stay out unless added here or the run asks for them

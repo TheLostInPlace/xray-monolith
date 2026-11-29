@@ -13,6 +13,22 @@ on:
         type: choice
         default: both
         options: [ both, DX11, DX11-AVX ]
+  workflow_call:
+    inputs:
+      ref:
+        required: true
+        type: string
+      configs:
+        type: string
+        default: both
+      label:
+        description: Bundle artifact name, defaults to the ref and short sha
+        type: string
+        default: ""
+    outputs:
+      name:
+        description: Bundle artifact name
+        value: ${{ jobs.prepare.outputs.name }}
   # runs on pushes to these branches once the branch carries this file
   push:
     branches: [ "*-mt" ]
@@ -47,11 +63,12 @@ jobs:
       id: label
       env:
         REF_NAME: ${{ inputs.ref || github.ref_name }}
+        LABEL: ${{ inputs.label }}
       run: |
         sha=$(git rev-parse HEAD)
         branch=$(printf '%s' "$REF_NAME" | sed 's/[^A-Za-z0-9._-]/-/g')
         echo "sha=$sha" >> "$GITHUB_OUTPUT"
-        echo "name=$branch-${sha:0:9}" >> "$GITHUB_OUTPUT"
+        echo "name=${LABEL:-$branch-${sha:0:9}}" >> "$GITHUB_OUTPUT"
         echo "Building $REF_NAME at $sha" >> "$GITHUB_STEP_SUMMARY"
 
   build:

@@ -1,0 +1,159 @@
+name: dev-mt preview
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      drafts:
+        description: Include draft pull requests
+        type: boolean
+        default: false
+      add:
+        description: Extra pull request numbers, space separated, any target branch
+        type: string
+        default: ""
+      skip:
+        description: Pull request numbers to leave out, space separated
+        type: string
+        default: ""
+      force:
+        description: Build even when nothing changed since the last preview
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dev-mt-preview
+  cancel-in-progress: false
+
+env:
+  UPSTREAM: themrdemonized/xray-monolith
+  BRANCH: dev-mt-preview
+  KEEP: 5
+
+jobs:
+  # only git and the GitHub API run here, never code from the pull requests
+  compose:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      sha: ${{ steps.merge.outputs.sha }}
+      tag: ${{ steps.merge.outputs.tag }}
+
+    steps:
+    - name: Checkout scripts
+      uses: actions/checkout@v4
+      with:
+        path: cfg
+        sparse-checkout: .github
+        persist-credentials: false
+
+    - name: Plan
+      id: plan
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        OUT: ${{ github.workspace }}/out
+        LIST_FILE: cfg/.github/dev-mt-preview.txt
+        DRAFTS: ${{ inputs.drafts }}
+        ADD: ${{ inputs.add }}
+        SKIP: ${{ inputs.skip }}
+        FORCE: ${{ inputs.force }}
+      run: bash cfg/.github/scripts/dev-mt-preview.sh plan
+
+    - name: Checkout dev-mt
+      if: steps.plan.outputs.build == 'true'
+      uses: actions/checkout@v4
+      with:
+        repository: ${{ env.UPSTREAM }}
+        ref: ${{ steps.plan.outputs.base }}
+        path: src
+        fetch-depth: 0
+        persist-credentials: false
+
+    - name: Merge
+      id: merge
+      if: steps.plan.outputs.build == 'true'
+      working-directory: src
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        OUT: ${{ github.workspace }}/out
+        BASE: ${{ steps.plan.outputs.base }}
+        DEV: ${{ steps.plan.outputs.dev }}
+        MANIFEST: ${{ steps.plan.outputs.manifest }}
+      run: bash ../cfg/.github/scripts/dev-mt-preview.sh merge
+
+    - name: Upload notes
+      if: steps.plan.outputs.build == 'true'
+      uses: actions/upload-artifact@v4.6.0
+      with:
+        name: preview-notes
+        path: out/notes.md
+        if-no-files-found: error
+        retention-days: 1
+
+  build:
+    needs: compose
+    if: needs.compose.outputs.build == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/test-build.yml
+    with:
+      ref: ${{ needs.compose.outputs.sha }}
+      configs: both
+      label: ${{ needs.compose.outputs.tag }}
+
+  release:
+    needs: [ compose, build ]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+    - name: Download build
+      uses: actions/download-artifact@v4.1.8
+      with:
+        name: ${{ needs.build.outputs.name }}
+        path: release
+
+    - name: Download notes
+      uses: actions/download-artifact@v4.1.8
+      with:
+        name: preview-notes
+        path: notes
+
+    - name: Zip
+      env:
+        TAG: ${{ needs.compose.outputs.tag }}
+      run: |
+        cd release
+        zip -qr "../STALKER-Anomaly-modded-exes-MT-preview_$TAG.zip" .
+
+    - name: Publish
+      uses: softprops/action-gh-release@v2.3.2
+      with:
+        tag_name: ${{ needs.compose.outputs.tag }}
+        target_commitish: ${{ needs.compose.outputs.sha }}
+        name: ${{ needs.compose.outputs.tag }}
+        body_path: notes/notes.md
+        prerelease: true
+        make_latest: false
+        files: "*.zip"
+        token: ${{ github.token }}
+
+    # the tag keeps each preview's source reachable after the branch moves on
+    - name: Prune old previews
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName,createdAt \
+          --jq '[.[] | select(.tagName | startswith("dev-mt-preview-"))] | sort_by(.createdAt) | reverse | .[(env.KEEP | tonumber):][] | .tagName' |
+        while read -r tag; do
+          gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
+        done
