@@ -29,9 +29,6 @@ on:
       name:
         description: Bundle artifact name
         value: ${{ jobs.prepare.outputs.name }}
-  # runs on pushes to these branches once the branch carries this file
-  push:
-    branches: [ "*-mt" ]
 
 permissions:
   contents: read
