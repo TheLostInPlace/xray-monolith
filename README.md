@@ -16,9 +16,9 @@ Pull requests to upstream target `dev`.
 
 ## Test builds
 
-The **Test build** workflow builds any branch, tag or commit of this repository. Start it from the Actions tab with **Run workflow** and enter the ref. You can choose DX11, DX11-AVX or both.
+The **Test build** workflow builds any branch, tag or commit of this repository. Start it from the Actions tab with **Run workflow** and enter the ref. You can choose DX11, DX11-AVX or both, and on a branch with the DX12 renderer also DX12-AVX, alone or together with DX11-AVX.
 
-The run uploads one artifact in the release layout, kept for 14 days:
+A DX11 build uploads one artifact in the release layout, kept for 14 days:
 
 ```
 bin/        AnomalyDX11.exe, AnomalyDX11AVX.exe and their pdbs
@@ -27,5 +27,4 @@ db/mods/    00_modded_exes_gamedata.db0
 
 To test it, copy `bin` and `db` over an Anomaly install.
 
-On a branch with the DX12 renderer, the `DX12-AVX` choices also upload the DX12 download zip with its SHA256 and the pdb, kept for 30 days.
-Tick `draft_release` to make a draft prerelease from that zip, which a person then publishes.
+A DX12 build uploads the DX12 download zip with its SHA256, and the pdb, kept for 30 days. Tick **Make a draft prerelease from the DX12 download** to get a draft prerelease with that zip. It stays a draft until I publish it.

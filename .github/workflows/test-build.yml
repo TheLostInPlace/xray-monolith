@@ -243,6 +243,9 @@ jobs:
     - name: Build DX12-AVX
       run: msbuild /p:Configuration=DX12-AVX ${{ env.SOLUTION_FILE_PATH }}
 
+    - name: Show the shader compiler version
+      run: (Get-Item _build\_game\bin_dbg\dxcompiler.dll).VersionInfo.FileVersion
+
     # plain or UTF-16 text, with either slash
     - name: Check the exe for build paths
       run: |
