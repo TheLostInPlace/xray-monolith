@@ -26,3 +26,6 @@ db/mods/    00_modded_exes_gamedata.db0
 ```
 
 To test it, copy `bin` and `db` over an Anomaly install.
+
+On a branch with the DX12 renderer, the `DX12-AVX` choices also upload the DX12 download zip with its SHA256 and the pdb, kept for 30 days.
+Tick `draft_release` to make a draft prerelease from that zip, which a person then publishes.
