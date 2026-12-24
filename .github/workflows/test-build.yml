@@ -12,7 +12,11 @@ on:
         required: true
         type: choice
         default: both
-        options: [ both, DX11, DX11-AVX ]
+        options: [ both, DX11, DX11-AVX, DX12-AVX, DX11-AVX+DX12-AVX ]
+      draft_release:
+        description: Make a draft prerelease from the DX12 download
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       ref:
@@ -56,6 +60,15 @@ jobs:
         ref: ${{ inputs.ref || github.sha }}
         persist-credentials: false
 
+    - name: Check DX12 sources
+      if: contains(inputs.configs, 'DX12')
+      env:
+        REF_NAME: ${{ inputs.ref || github.ref_name }}
+      run: |
+        for file in src/Layers/xrRenderPC_R5/build-diligent.cmd tools/r5-package/pack.ps1; do
+          [ -f "$file" ] || { echo "::error::$REF_NAME has no DX12 sources ($file is missing), choose a DX11 configuration"; exit 1; }
+        done
+
     - name: Label
       id: label
       env:
@@ -71,12 +84,13 @@ jobs:
   build:
     name: build (${{ matrix.buildconf }})
     needs: prepare
+    if: inputs.configs != 'DX12-AVX'
     runs-on: windows-2025-vs2026
 
     strategy:
       fail-fast: false
       matrix:
-        buildconf: ${{ fromJSON(inputs.configs == 'DX11' && '["DX11"]' || inputs.configs == 'DX11-AVX' && '["DX11-AVX"]' || '["DX11", "DX11-AVX"]') }}
+        buildconf: ${{ fromJSON(inputs.configs == 'DX11' && '["DX11"]' || startsWith(inputs.configs, 'DX11-AVX') && '["DX11-AVX"]' || '["DX11", "DX11-AVX"]') }}
 
     steps:
     - name: Configure Pagefile
@@ -117,6 +131,7 @@ jobs:
   pack_gamedata:
     name: pack_gamedata
     needs: prepare
+    if: inputs.configs != 'DX12-AVX'
     runs-on: windows-2025-vs2026
 
     steps:
@@ -167,3 +182,165 @@ jobs:
         path: release/
         if-no-files-found: error
         retention-days: 14
+
+  build_dx12:
+    name: build (DX12-AVX)
+    needs: prepare
+    if: contains(inputs.configs, 'DX12')
+    runs-on: windows-2025-vs2026
+
+    steps:
+    - name: Configure Pagefile
+      uses: al-cheb/configure-pagefile-action@v1.3
+      with:
+        minimum-size: 8GB
+        maximum-size: 8GB
+        disk-root: "C:"
+
+    - name: Checkout repo
+      uses: actions/checkout@v4
+      with:
+        ref: ${{ needs.prepare.outputs.sha }}
+        submodules: recursive
+        persist-credentials: false
+
+    - name: setup-msbuild
+      uses: microsoft/setup-msbuild@v3
+      with:
+        vs-version: '[18.0, 19.0)'
+        msbuild-architecture: "x64"
+
+    # runner image, compiler and DiligentCore commit, the build script is hashed below
+    - name: Library cache key
+      id: key
+      run: |
+        $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -requires Microsoft.VisualStudio.Component.VC.ATL -property installationPath
+        $tools = (Get-Content "$vs\VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt").Trim()
+        $cl = (Get-Item "$vs\VC\Tools\MSVC\$tools\bin\Hostx64\x64\cl.exe").VersionInfo.FileVersion
+        $core = git rev-parse "HEAD:src/3rd party/DiligentCore"
+        "key=diligent-avx-$env:ImageVersion-cl$cl-$core" >> $env:GITHUB_OUTPUT
+
+    - name: Restore libraries
+      id: libs
+      uses: actions/cache/restore@v6
+      with:
+        path: _build/diligent-avx/**/*.lib
+        key: ${{ steps.key.outputs.key }}-${{ hashFiles('src/Layers/xrRenderPC_R5/build-diligent.cmd') }}
+
+    - name: Build libraries
+      if: steps.libs.outputs.cache-hit != 'true'
+      shell: cmd
+      run: call src\Layers\xrRenderPC_R5\build-diligent.cmd avx
+
+    # saved before the engine build, so nothing from it gets into the cache
+    - name: Save libraries
+      if: steps.libs.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: _build/diligent-avx/**/*.lib
+        key: ${{ steps.libs.outputs.cache-primary-key }}
+
+    - name: Build DX12-AVX
+      run: msbuild /p:Configuration=DX12-AVX ${{ env.SOLUTION_FILE_PATH }}
+
+    # plain or UTF-16 text, with either slash
+    - name: Check the exe for build paths
+      run: |
+        $text = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes("$pwd\_build\_game\bin_dbg\AnomalyDX12AVX.exe"))
+        $pattern = ($env:GITHUB_WORKSPACE.ToCharArray() | ForEach-Object { if ($_ -in '\', '/') { '[\\/]' } else { [regex]::Escape($_) } }) -join '\x00?'
+        $count = [regex]::Matches($text, $pattern, 'IgnoreCase').Count
+        if ($count) { throw "AnomalyDX12AVX.exe holds $count paths under $env:GITHUB_WORKSPACE" }
+        "No build paths in AnomalyDX12AVX.exe"
+
+    - name: Upload exe
+      uses: actions/upload-artifact@v4.6.0
+      with:
+        name: dx12_exe
+        path: |
+          ./_build/_game/bin_dbg/*.exe
+          ./_build/_game/bin_dbg/dxcompiler.dll
+          ./_build/_game/bin_dbg/dxil.dll
+        if-no-files-found: error
+        retention-days: 1
+
+    - name: Upload PDB
+      uses: actions/upload-artifact@v4.6.0
+      with:
+        name: ${{ needs.prepare.outputs.name }}-dx12-pdb
+        path: ./_build/_game/bin_dbg/*.pdb
+        if-no-files-found: error
+        retention-days: 30
+
+  package:
+    name: package (DX12)
+    needs: [ prepare, build_dx12 ]
+    runs-on: windows-2025-vs2026
+
+    steps:
+    - name: Checkout repo
+      uses: actions/checkout@v4
+      with:
+        ref: ${{ needs.prepare.outputs.sha }}
+        persist-credentials: false
+
+    - name: Download exe
+      uses: actions/download-artifact@v4.1.8
+      with:
+        name: dx12_exe
+        path: exe
+
+    - name: Pack
+      run: |
+        Copy-Item src/lib/sl.common.dll, src/lib/sl.pcl.dll, src/lib/sl.reflex.dll exe
+        ./tools/r5-package/pack.ps1 -ExeDir exe -Out out
+        $zip = Get-Item out/*.zip
+        $sum = "$((Get-FileHash $zip).Hash.ToLower())  $($zip.Name)"
+        [IO.File]::WriteAllText("$($zip.FullName).sha256", "$sum`n")
+        $sum >> $env:GITHUB_STEP_SUMMARY
+
+    # stand-ins for a Mod Organizer ini and a DX11 exe older than the package accepts
+    - name: Test the package
+      run: |
+        $work = "$env:RUNNER_TEMP\r5-test"
+        $null = New-Item -ItemType Directory -Force $work
+        $ini = '[General]', 'selected_profile=@ByteArray(Default)', 'gamePath=@ByteArray(C:\\Anomaly)', '',
+          '[customExecutables]', 'size=1', '1\arguments=', '1\binary=C:/Anomaly/bin/AnomalyDX11AVX.exe', '1\title=Anomaly (DX11-AVX)'
+        [IO.File]::WriteAllText("$work\ModOrganizer.ini", ($ini -join "`r`n") + "`r`n")
+        [IO.File]::WriteAllText("$work\AnomalyDX11AVX.exe", "MZ`0Jan  1 2026`0")
+        ./tools/r5-package/tests/test.ps1 -Zip (Get-Item out/*.zip).FullName -Work $work -Ini "$work\ModOrganizer.ini" -OldExe "$work\AnomalyDX11AVX.exe"
+
+    - name: Upload
+      uses: actions/upload-artifact@v4.6.0
+      with:
+        name: ${{ needs.prepare.outputs.name }}-dx12
+        path: |
+          ./out/*.zip
+          ./out/*.sha256
+        if-no-files-found: error
+        retention-days: 30
+
+  release:
+    name: draft release
+    needs: [ prepare, package ]
+    if: github.event_name == 'workflow_dispatch' && inputs.draft_release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+    - name: Download package
+      uses: actions/download-artifact@v4.1.8
+      with:
+        name: ${{ needs.prepare.outputs.name }}-dx12
+        path: out
+
+    - name: Draft the release
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+        SHA: ${{ needs.prepare.outputs.sha }}
+      run: |
+        cd out
+        zip=$(ls *.zip)
+        gh release create "${zip%.zip}-${SHA:0:9}" "$zip" "$zip.sha256" --draft --prerelease \
+          --target "$SHA" --title "${zip%.zip}" --notes "SHA256 $(cat "$zip.sha256")"
