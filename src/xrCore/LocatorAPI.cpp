@@ -1600,6 +1600,19 @@ bool CLocatorAPI::w_close(IWriter*& S)
 			Register(fname, 0xffffffff, 0, 0, st.st_size, st.st_size, (u32)st.st_mtime);
 			return true;
 		}
+
+		// A failed write can delete the file, a file inside an archive stays listed
+		if (!bReg && _stat(fname, &st) != 0 && errno == ENOENT)
+		{
+			xrSRWLockGuard guard(m_files_lock);
+			const files_it I = file_find_it_nolock(fname);
+			if (I != m_files.end() && I->vfs == 0xffffffff)
+			{
+				char* str = LPSTR(I->name);
+				m_files.erase(I);
+				xr_free(str);
+			}
+		}
 	}
 	return false;
 }
