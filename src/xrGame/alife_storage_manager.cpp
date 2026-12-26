@@ -228,6 +228,9 @@ void CALifeStorageManager::save(LPCSTR save_name_no_check, bool update_name)
 #endif
 	//-Alundaio
 
+	// A script can save again in the callback, the result is still the one of this save
+	m_last_save_ok = saved;
+
 	if (!update_name)
 		xr_strcpy(m_save_name, save);
 }
