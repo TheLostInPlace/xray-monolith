@@ -13,6 +13,9 @@ if /I "%~1"=="x64" (
   set "DFLAGS=-D WIN -D JIT -D FFI"
 )
 
+REM lj_folddef.h is written last, so a run that stops early is repeated by the next build
+if exist lj_folddef.h del /q lj_folddef.h
+
 REM Build minilua
 echo [LuaJIT] Building host\minilua.exe
 cl /nologo /c /O2 /Ob3 /Oi /Ot /Oy /GT /W3 /fp:precise /MT /GF /GS- /Zi /D_CRT_SECURE_NO_DEPRECATE host\minilua.c || exit /b 1
@@ -35,7 +38,7 @@ host\buildvm.exe -m ffdef -o lj_ffdef.h lib_base.c lib_math.c lib_bit.c lib_stri
 host\buildvm.exe -m libdef -o lj_libdef.h lib_base.c lib_math.c lib_bit.c lib_string.c lib_table.c lib_io.c lib_os.c lib_package.c lib_debug.c lib_jit.c lib_ffi.c || exit /b 1
 host\buildvm.exe -m recdef -o lj_recdef.h lib_base.c lib_math.c lib_bit.c lib_string.c lib_table.c lib_io.c lib_os.c lib_package.c lib_debug.c lib_jit.c lib_ffi.c || exit /b 1
 host\buildvm.exe -m vmdef -o jit\vmdef.lua lib_base.c lib_math.c lib_bit.c lib_string.c lib_table.c lib_io.c lib_os.c lib_package.c lib_debug.c lib_jit.c lib_ffi.c || exit /b 1
-host\buildvm.exe -m folddef -o lj_folddef.h lj_opt_fold.c || exit /b 1
+host\buildvm.exe -m folddef -o lj_folddef.h lj_opt_fold.c || (del /q lj_folddef.h & exit /b 1)
 
 echo [LuaJIT] Generation complete
 popd
