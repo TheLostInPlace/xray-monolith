@@ -131,15 +131,19 @@ void CALifeStorageManager::save(LPCSTR save_name_no_check, bool update_name)
 		}
 	}
 
+	// A script can save under another name in the callbacks below
+	string_path file_name;
+	xr_strcpy(file_name, m_save_name);
+
 	string_path temp;
-	FS.update_path(temp, "$game_saves$", m_save_name);
+	FS.update_path(temp, "$game_saves$", file_name);
 	xr_strlwr(temp);
 
 	//Alundaio: To get the savegame fname to make our own custom save states
 #ifdef ENGINE_LUA_ALIFE_STORAGE_MANAGER_CALLBACKS
 	::luabind::functor<void> funct1;
 	if (ai().script_engine().functor("alife_storage_manager.CALifeStorageManager_before_save", funct1))
-		funct1((LPCSTR)m_save_name);
+		funct1((LPCSTR)file_name);
 #endif
 	//-Alundaio
 
@@ -215,24 +219,23 @@ void CALifeStorageManager::save(LPCSTR save_name_no_check, bool update_name)
 
 	xr_strcpy(g_last_saved_game, save_name);
 #ifdef DEBUG
-	Msg							("* Game %s is successfully saved to file '%s' (%d bytes compressed to %d)",m_save_name,temp,source_count,dest_count + 4);
+	Msg							("* Game %s is successfully saved to file '%s' (%d bytes compressed to %d)",file_name,temp,source_count,dest_count + 4);
 #else // DEBUG
-	Msg("* Game %s is successfully saved to file '%s'", m_save_name, temp);
+	Msg("* Game %s is successfully saved to file '%s'", file_name, temp);
 #endif // DEBUG
 
 	//Alundaio: To get the savegame fname to make our own custom save states
 #ifdef ENGINE_LUA_ALIFE_STORAGE_MANAGER_CALLBACKS
 	::luabind::functor<void> funct2;
 	if (ai().script_engine().functor("alife_storage_manager.CALifeStorageManager_save", funct2))
-		funct2((LPCSTR)m_save_name);
+		funct2((LPCSTR)file_name);
 #endif
 	//-Alundaio
 
 	// A script can save again in the callback, the result is still the one of this save
 	m_last_save_ok = saved;
 
-	if (!update_name)
-		xr_strcpy(m_save_name, save);
+	xr_strcpy(m_save_name, update_name ? file_name : save);
 }
 
 void CALifeStorageManager::load(void* buffer, const u32& buffer_size, LPCSTR file_name)
