@@ -28,6 +28,8 @@
     <ProjectName>LuaJIT-2</ProjectName>
     <ReplaceWildcardsInProjectItems>true</ReplaceWildcardsInProjectItems>
     <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+    <!-- The quick check of the IDE does not know the inputs of LuaJITGenerate -->
+    <DisableFastUpToDateCheck>true</DisableFastUpToDateCheck>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
   <PropertyGroup Label="Configuration">
