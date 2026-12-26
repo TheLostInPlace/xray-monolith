@@ -381,7 +381,8 @@ void CRender::create()
 
 	// options
 	o.bug = Core.ParamsData.test(ECoreParams::bug);
-	o.sunfilter = Core.ParamsData.test(ECoreParams::sunfilter);
+	// The sun shaders of this renderer have no filtered variant that links
+	o.sunfilter = false;
 	o.sunstatic = r2_sun_static;
 	o.advancedpp = r2_advanced_pp;
 	o.volumetricfog = ps_r2_ls_flags.test(R3FLAG_VOLUMETRIC_SMOKE);
@@ -696,8 +697,14 @@ void CRender::OnFrame()
 }
 
 // Particles
+// Both reload the definitions live effects point at, so they only run without a level
 void CRender::ExportParticles()
 {
+	if (b_loaded)
+	{
+		Msg("! part_export needs the main menu without a level loaded");
+		return;
+	}
 	Msg("Export particles with R4");
 	PSLibrary.Reload();
 	PSLibrary.Save2();
@@ -705,6 +712,11 @@ void CRender::ExportParticles()
 
 void CRender::ImportParticles()
 {
+	if (b_loaded)
+	{
+		Msg("! part_import needs the main menu without a level loaded");
+		return;
+	}
 	Msg("Import particles with R4");
 	PSLibrary.OnDestroy();
 	PSLibrary.Load2();
@@ -928,9 +940,9 @@ void CRender::add_SkeletonWallmark(const Fmatrix* xf, IKinematics* obj, IWallMar
 	if (pShader) add_SkeletonWallmark(xf, (CKinematics*)obj, *pShader, start, dir, size, ttl, ignore_opt);
 }
 
-void CRender::remove_SkeletonWallmarksFromObject(IKinematics* obj)
+void CRender::remove_SkeletonWallmarksFromObject(const Fmatrix* xf)
 {
-    Wallmarks->RemoveSkeletonWallmarksFromObject(static_cast<CKinematics*>(obj));
+    Wallmarks->RemoveSkeletonWallmarksFromObject(xf);
 }
 
 void CRender::update_Wallmarks()
@@ -1838,13 +1850,8 @@ HRESULT CRender::shader_compile(
 	sh_name[len] = '0' + char(HW.FeatureLevel >= D3D_FEATURE_LEVEL_11_0);
 	++len;
 
-	if (o.dx10_minmax_sm)
-	{
-		defines[def_it].Name = "USE_MINMAX_SM";
-		defines[def_it].Definition = "1";
-		def_it++;
-	}
-	sh_name[len] = '0' + char(o.dx10_minmax_sm != 0);
+	// The min max shaders define USE_MINMAX_SM themselves, its key slot stays off
+	sh_name[len] = '0';
 	++len;
 	
 	if (ps_ssfx_rain_1.w > 0)

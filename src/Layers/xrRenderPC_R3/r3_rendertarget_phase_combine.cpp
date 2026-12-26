@@ -28,6 +28,7 @@ void CRenderTarget::DoAsyncScreenshot()
 		ID3D10Texture2D* pBuffer;
 		hr = HW.m_pSwapChain->GetBuffer(0, __uuidof( ID3D10Texture2D), (LPVOID*)&pBuffer);
 		HW.pDevice->CopyResource(t_ss_async, pBuffer);
+		_RELEASE(pBuffer);
 
 
 		RImplementation.m_bMakeAsyncSS = false;
@@ -277,9 +278,9 @@ void CRenderTarget::phase_combine()
 
 	//Copy previous rt
 	if (!RImplementation.o.dx10_msaa)
-		HW.pContext->CopyResource(rt_Generic_temp->pTexture->surface_get(), rt_Generic_0->pTexture->surface_get());
+		HW.pContext->CopyResource(rt_Generic_temp->pSurface, rt_Generic_0->pSurface);
     else
-        HW.pContext->CopyResource(rt_Generic_temp->pTexture->surface_get(), rt_Generic_0_r->pTexture->surface_get());
+        HW.pContext->CopyResource(rt_Generic_temp->pSurface, rt_Generic_0_r->pSurface);
 
 	// Forward rendering
 	{
@@ -312,10 +313,10 @@ void CRenderTarget::phase_combine()
 	if (RImplementation.o.dx10_msaa)
 	{
 		// we need to resolve rt_Generic_1 into rt_Generic_1_r
-		HW.pDevice->ResolveSubresource(rt_Generic_1->pTexture->surface_get(), 0,
-		                               rt_Generic_1_r->pTexture->surface_get(), 0, DXGI_FORMAT_R8G8B8A8_UNORM);
-		HW.pDevice->ResolveSubresource(rt_Generic_0->pTexture->surface_get(), 0,
-		                               rt_Generic_0_r->pTexture->surface_get(), 0, DXGI_FORMAT_R8G8B8A8_UNORM);
+		HW.pDevice->ResolveSubresource(rt_Generic_1->pSurface, 0,
+		                               rt_Generic_1_r->pSurface, 0, DXGI_FORMAT_R8G8B8A8_UNORM);
+		HW.pDevice->ResolveSubresource(rt_Generic_0->pSurface, 0,
+		                               rt_Generic_0_r->pSurface, 0, DXGI_FORMAT_R8G8B8A8_UNORM);
 	}
 
 	phase_bus(ShaderBus::stage_scene);

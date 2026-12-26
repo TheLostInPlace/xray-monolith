@@ -575,6 +575,7 @@ void CRenderDevice::on_idle()
 	if (record)
 		frame_record.cap[1] = CPU::QPC();
 
+	bool frame_skipped = false;
 #ifndef DEDICATED_SERVER
     SetStreamlineMarker(sl::PCLMarker::eRenderSubmitStart);
 
@@ -596,6 +597,8 @@ void CRenderDevice::on_idle()
 
 		End();
 	}
+	else
+		frame_skipped = true;
 	Statistic->RenderTOTAL_Real.End();
 	Statistic->RenderTOTAL_Real.FrameEnd();
 	Statistic->RenderTOTAL.accum = Statistic->RenderTOTAL_Real.accum;
@@ -610,6 +613,9 @@ void CRenderDevice::on_idle()
 		PROF_EVENT("secondary_tasks.wait", PROF_CAT(Wait));
 		secondary_tasks.wait();
 	}
+	// The game thread writes text during the frame, so the skipped text is cleared after it ends
+	if (frame_skipped)
+		g_pGamePersistent->OnFrameSkipped();
 	if (record)
 	{
 		frame_record.join[1] = CPU::QPC();
@@ -741,6 +747,13 @@ void CRenderDevice::Run()
 
 	secondary_tasks.wait();
 	ParticleWorkerCallback.clear();
+
+	// the precache light must go before the spatial light database is deleted
+	if (precache_light)
+	{
+		precache_light->set_active(false);
+		precache_light._set(NULL);
+	}
 }
 
 u32 app_inactive_time = 0;

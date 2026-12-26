@@ -299,6 +299,9 @@ void CDSGraphManager::r_dsgraph_render_bus_mask()
 	ID3DRenderTargetView* saved[4];
 	const bool ids = RImplementation.Target->rt_bus_object_id;
 	const u32 layer = bus_layer_bits;
+#ifdef USE_DX11
+    PIX_EVENT(DEFER_BUS_MASK);
+#endif
 	bus_mask_bind(saved);
 	r_dsgraph_render_graph<true>(RGraph.mapDynamicPasses, 0, !ids && !layer, false);
 	// the object ids draw in a second walk of the same items with the same depth test
@@ -659,6 +662,9 @@ void CDSGraphManager::r_dsgraph_render_hud()
 
 	// Rendering
 	RImplementation.rmNear();
+#ifdef USE_DX11
+    PIX_EVENT(DEFER_HUD);
+#endif
 	if (mask) r_dsgraph_render_hud_mask(RGraph.mapHUD);
 	else r_dsgraph_render_graph_sorted(RGraph.mapHUD);
 	if (mask) r_dsgraph_render_hud_mask(RGraph.mapCustomFOV);
@@ -836,7 +842,9 @@ void CDSGraphManager::r_dsgraph_render_sorted_hud()
 {
 	PROF_EVENT("r_dsgraph_render_sorted_hud", PROF_CAT(Rendering));
 #if	RENDER==R_R4
-	HW.pContext->CopyResource(RImplementation.Target->rt_Accumulator->pSurface, RImplementation.Target->rt_Generic_0->pSurface);
+	// Glass on camera attachments reads this copy, and only HDR10 gives both targets one format
+	if (RImplementation.o.dx11_hdr10)
+		HW.pContext->CopyResource(RImplementation.Target->rt_Accumulator->pSurface, RImplementation.Target->rt_Generic_0->pSurface);
 #endif
 	CHudInitializer initializer(true);
 
@@ -1119,7 +1127,7 @@ void CDSGraphManager::r_dsgraph_capture_static()
 					}
 				}
 
-				add_Static_MultiFrustum((IRenderVisual*)pair.key->root(), frustums, masks);
+				add_Static_MultiFrustum((IRenderVisual*)pair.key->root(), frustums, masks.data());
 			}
 		}
 	}
