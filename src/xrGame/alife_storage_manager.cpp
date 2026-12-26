@@ -175,13 +175,18 @@ void CALifeStorageManager::save(LPCSTR save_name_no_check, bool update_name)
 		writer->w(dest_data, dest_count);
 		bool written = FS.w_close(writer);
 
-		// Put the data on the disk before the old save goes
-		const HANDLE handle = written ? open_for_write(file) : INVALID_HANDLE_VALUE;
-		if (handle != INVALID_HANDLE_VALUE)
+		// Put the data on the disk before the old save goes, a save that cannot be flushed has failed
+		HANDLE handle = INVALID_HANDLE_VALUE;
+		for (u32 i = 0; written && handle == INVALID_HANDLE_VALUE && i < 10; ++i)
 		{
-			written = FlushFileBuffers(handle) != FALSE;
-			CloseHandle(handle);
+			if (i)
+				Sleep(30);
+			handle = open_for_write(file);
 		}
+		if (handle == INVALID_HANDLE_VALUE)
+			return false;
+		written = FlushFileBuffers(handle) != FALSE;
+		CloseHandle(handle);
 		return written;
 	};
 
